@@ -10,6 +10,7 @@ from custom_components.easytouch_local.protocol import (
     WEEKEND,
     ChlorPacket,
     ChlorState,
+    ClockConfig,
     FrameParser,
     Packet,
     ScheduleSlot,
@@ -18,6 +19,7 @@ from custom_components.easytouch_local.protocol import (
     cmd_set_clock,
     cmd_set_schedule,
     decode_chlor_frame,
+    decode_clock_config,
     decode_schedule,
     decode_status,
     plan_schedules,
@@ -93,8 +95,22 @@ def test_decode_schedules():
 
 def test_clock_payload_day_bits():
     # 2026-10-25 is a Sunday; 2026-10-26 a Monday.
-    assert cmd_set_clock(datetime(2026, 10, 25, 12, 15))[:6] == bytes([12, 15, 1, 25, 10, 26])
-    assert cmd_set_clock(datetime(2026, 10, 26, 3, 0))[2] == 2
+    cfg = ClockConfig(adjust=0, auto_dst=0)
+    assert cmd_set_clock(datetime(2026, 10, 25, 12, 15), cfg)[:6] == bytes([12, 15, 1, 25, 10, 26])
+    assert cmd_set_clock(datetime(2026, 10, 26, 3, 0), cfg)[2] == 2
+
+
+def test_clock_payload_sends_back_panel_settings():
+    now = datetime(2026, 10, 26, 3, 0)
+    assert cmd_set_clock(now, ClockConfig(adjust=0, auto_dst=0))[6:] == bytes([0, 0])
+    assert cmd_set_clock(now, ClockConfig(adjust=5, auto_dst=1))[6:] == bytes([5, 1])
+
+
+def test_decode_clock_config():
+    # njsPC-style date/time answer: 13:10, Thu, 29 Aug 2019, adjust 0, auto DST on
+    assert decode_clock_config(bytes([13, 10, 16, 29, 8, 19, 0, 1])) == ClockConfig(0, 1)
+    assert decode_clock_config(bytes([13, 10, 16, 29, 8, 19, 0, 0])) == ClockConfig(0, 0)
+    assert decode_clock_config(bytes([13, 10, 16])) is None
 
 
 def test_chlorinator_frames():

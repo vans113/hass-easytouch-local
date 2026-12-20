@@ -11,7 +11,7 @@ from homeassistant.const import CONF_HOST, CONF_PORT, STATE_OFF, STATE_ON, STATE
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util.unit_system import US_CUSTOMARY_SYSTEM
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -810,3 +810,84 @@ async def test_select_controller_without_time_helpers_is_refused(
         )
     assert entry.options[CONF_SCHEDULE_MODE] == SCHEDULE_MODE_HA
     await _unload(hass, entry)
+
+
+async def test_reconfigure_keeps_entities_and_device(hass: HomeAssistant, fake: FakeEasyTouch):
+    """Moving the bridge to a new address must not orphan the entities or the device."""
+    entry = await _setup(hass, fake)
+    ent_reg = er.async_get(hass)
+    dev_reg = dr.async_get(hass)
+    before = {
+        e.entity_id: e.unique_id for e in er.async_entries_for_config_entry(ent_reg, entry.entry_id)
+    }
+    devices = {d.id for d in dr.async_entries_for_config_entry(dev_reg, entry.entry_id)}
+    assert before and devices
+    old_unique = entry.unique_id
+
+    # Same fake, reached on a "new" port: start a second server and point at it.
+    moved = FakeEasyTouch(interval=0.05)
+    await moved.start()
+    try:
+        result = await entry.start_reconfigure_flow(hass)
+        assert result["type"] is FlowResultType.FORM
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_HOST: "127.0.0.1", CONF_PORT: moved.port}
+        )
+        assert result["type"] is FlowResultType.ABORT
+        assert result["reason"] == "reconfigure_successful"
+        await hass.async_block_till_done()
+
+        assert entry.data[CONF_PORT] == moved.port
+        assert entry.unique_id == old_unique
+        after = {
+            e.entity_id: e.unique_id
+            for e in er.async_entries_for_config_entry(ent_reg, entry.entry_id)
+        }
+        assert after == before
+        assert {d.id for d in dr.async_entries_for_config_entry(dev_reg, entry.entry_id)} == devices
+        assert len(dev_reg.devices) == len(devices)
+    finally:
+        await _unload(hass, entry)
+        await moved.stop()
+
+
+async def test_reconfigure_refuses_address_of_another_entry(
+    hass: HomeAssistant, fake: FakeEasyTouch
+):
+    entry = await _setup(hass, fake)
+    other = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="127.0.0.1:1",
+        data={CONF_HOST: "10.0.0.9", CONF_PORT: 8899},
+        options=dict(DEFAULT_OPTIONS),
+    )
+    other.add_to_hass(hass)
+    result = await entry.start_reconfigure_flow(hass)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_HOST: "10.0.0.9", CONF_PORT: 8899}
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"] == {"base": "already_configured"}
+    await _unload(hass, entry)
+
+
+async def test_new_entry_for_reconfigured_address_is_a_duplicate(
+    hass: HomeAssistant, fake: FakeEasyTouch
+):
+    """An entry moved by reconfigure keeps its old unique id but still owns its new address."""
+    old = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="10.0.0.9:8899",  # where it used to be
+        data={CONF_HOST: "127.0.0.1", CONF_PORT: fake.port},
+        options=dict(DEFAULT_OPTIONS),
+    )
+    old.add_to_hass(hass)
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": "connect"}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_HOST: "127.0.0.1", CONF_PORT: fake.port, CONF_READ_ONLY: True}
+    )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "already_configured"

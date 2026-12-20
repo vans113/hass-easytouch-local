@@ -160,6 +160,7 @@ class Action(IntEnum):
 
     ACK = 1
     STATUS = 2
+    DATETIME = 5
     CUSTOM_NAME = 10
     CIRCUIT_CONFIG = 11
     SCHEDULE_CONFIG = 17
@@ -168,6 +169,7 @@ class Action(IntEnum):
     SET_CIRCUIT = 134
     SET_SCHEDULE = 145
     SET_CHLOR = 153
+    GET_DATETIME = 197
     GET_CUSTOM_NAME = 202
     GET_CIRCUIT = 203
     GET_SCHEDULE = 209
@@ -652,11 +654,39 @@ def cmd_get_schedule(slot: int) -> bytes:
     return bytes([slot])
 
 
-def cmd_set_clock(now: datetime, auto_dst: bool = True) -> bytes:
-    """Payload for action 133: hour, minute, day bit, date, month, year, 0, DST flag."""
+@dataclass(frozen=True, slots=True)
+class ClockConfig:
+    """The panel's own date/time settings (action 5, bytes 6 and 7)."""
+
+    adjust: int  # clock adjustment byte, passed back untouched
+    auto_dst: int  # 1 = panel follows DST on its own, 0 = manual
+
+
+def decode_clock_config(payload: bytes) -> ClockConfig | None:
+    """Date/time answer (action 5): hour, minute, day bit, date, month, year, adjust, DST."""
+    if len(payload) < 8:
+        return None
+    return ClockConfig(adjust=payload[6], auto_dst=payload[7])
+
+
+def cmd_set_clock(now: datetime, config: ClockConfig) -> bytes:
+    """Payload for action 133: hour, minute, day bit, date, month, year, adjust, DST flag.
+
+    The adjust and DST bytes are the panel's own settings, read first and sent
+    back unchanged, so a clock write never flips the panel's DST behaviour.
+    """
     day_bit = 1 << ((now.weekday() + 1) % 7)  # Monday=0 -> mon bit (2); Sunday -> 1
     return bytes(
-        [now.hour, now.minute, day_bit, now.day, now.month, now.year - 2000, 0, int(auto_dst)]
+        [
+            now.hour,
+            now.minute,
+            day_bit,
+            now.day,
+            now.month,
+            now.year - 2000,
+            config.adjust,
+            config.auto_dst,
+        ]
     )
 
 

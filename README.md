@@ -64,7 +64,9 @@ The time helpers (`input_datetime` or `time` entities) and the optional schedule
 
 ## Clock
 
-The controller's clock is set from Home Assistant every night at 03:00 (which also lands the DST change), and whenever it drifts 2 minutes or more (at most every 30 minutes). Clock writes go out right after a minute rolls over so the seconds line up.
+The controller's clock is set from Home Assistant every night at 03:00 (which also lands the DST change), and whenever it drifts 2 minutes or more (at most every 30 minutes). Clock writes go out right after a minute rolls over so the seconds line up. Before each write the integration reads the panel's own date/time settings and sends its auto-DST and clock-adjust values back exactly as the panel reported them, so a panel set to manual DST (or in a region without DST) stays that way. If the panel doesn't answer that read, the clock is left alone.
+
+Changing the bridge address or port under **Reconfigure** keeps every entity and the device as they are (history, areas, names and automations carry over).
 
 ## Installation
 

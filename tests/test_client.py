@@ -134,6 +134,31 @@ async def test_set_clock_confirmed(client, fake):
     assert (fake.state.hour, fake.state.minute) == (3, 0)
 
 
+async def test_set_clock_keeps_manual_dst(client, fake):
+    """A panel set to manual DST stays manual after a clock write."""
+    fake.state.auto_dst = 0
+    fake.state.clock_adjust = 3
+    await client.set_clock(datetime(2026, 10, 26, 3, 0))
+    sent = fake.commands(Action.SET_CLOCK)[-1].payload
+    assert sent[6:8] == bytes([3, 0])
+    assert (fake.state.auto_dst, fake.state.clock_adjust) == (0, 3)
+
+
+async def test_set_clock_keeps_auto_dst(client, fake):
+    fake.state.auto_dst = 1
+    await client.set_clock(datetime(2026, 10, 26, 3, 0))
+    assert fake.commands(Action.SET_CLOCK)[-1].payload[7] == 1
+    assert client.clock_config is not None and client.clock_config.auto_dst == 1
+
+
+async def test_set_clock_left_alone_if_settings_unreadable(client, fake):
+    """No date/time answer means no clock write at all, so DST can't be touched."""
+    fake.drop_writes[Action.GET_DATETIME] = 99
+    with pytest.raises(CommandNotConfirmedError):
+        await client.set_clock(datetime(2026, 10, 26, 3, 0))
+    assert fake.commands(Action.SET_CLOCK) == []
+
+
 async def test_copies_header_byte_from_controller(client, fake):
     """The panel ignores commands whose header byte differs from its broadcasts."""
     assert client.sub_byte == 1

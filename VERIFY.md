@@ -37,7 +37,7 @@ Firewall: the adapter is on the 192.168.5.x network, so allow it to reach Home A
    - [ ] **Reconnect re-read:** after a dropout the log shows "link up: re-reading circuits, schedules and clock".
    - [ ] **Schedule sync** shows *not_managed* and the controller schedules sensor lists what's on the panel, unchanged.
    - [ ] Turn on *Manage pump schedules*: sync goes *in_sync*, pump-circuit schedules are removed, and any other circuit's schedules and egg timers stay.
-   - [ ] **Sync controller clock** button: controller clock matches HA.
+   - [ ] **Sync controller clock** button: controller clock matches HA, and the panel's DST setting (auto or manual) is unchanged afterwards. Diagnostics show it as `clock_auto_dst`.
    - [ ] **A dropped write:** the log shows "not confirmed; resending" at most occasionally, never a failure.
    - [ ] **Service mode at the panel:** pump switch refuses with a clear message; sync shows *paused*.
 5. When ready, set the six time helpers in the options, then set *Who runs the pump schedule* to **Controller** and check:

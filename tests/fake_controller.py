@@ -29,6 +29,8 @@ REAL_STATUS = bytes.fromhex(
 class FakeState:
     hour: int = 13
     minute: int = 8
+    clock_adjust: int = 0
+    auto_dst: int = 0  # manual DST, so tests catch an integration that flips it
     circuits: set[int] = field(default_factory=set)
     mode: int = 0
     delay: int = 0
@@ -212,6 +214,10 @@ class FakeEasyTouch:
             reply = self._frame(Action.CHLOR_STATUS, body)
         elif pkt.action == Action.SET_CLOCK:
             s.hour, s.minute = pkt.payload[0], pkt.payload[1]
+            s.clock_adjust, s.auto_dst = pkt.payload[6], pkt.payload[7]
+        elif pkt.action == Action.GET_DATETIME:
+            body = bytes([s.hour, s.minute, 2, 26, 10, 26, s.clock_adjust, s.auto_dst])
+            reply = self._frame(Action.DATETIME, body)
         elif pkt.action == Action.GET_CIRCUIT:
             cid = pkt.payload[0]
             func, name = s.circuit_config.get(cid, (19, 0))
@@ -229,6 +235,7 @@ class FakeEasyTouch:
             Action.GET_CIRCUIT,
             Action.GET_CUSTOM_NAME,
             Action.GET_CHLOR,
+            Action.GET_DATETIME,
         ):
             reply = Packet(1, pkt.source, 16, Action.ACK, bytes([pkt.action])).to_bytes() + reply
         if reply:

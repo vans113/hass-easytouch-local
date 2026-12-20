@@ -58,6 +58,18 @@ async def _check_port_free(host: str, port: int) -> None:
     await server.wait_closed()
 
 
+def _address_match(connection: str, host: str, port: int) -> dict[str, Any]:
+    """Entry data that identifies a bridge address.
+
+    The entry's unique id is set once, at setup, and never changes afterwards
+    (entities and the device are built from it), so duplicates are checked
+    against the address actually stored in the entry data.
+    """
+    if connection == CONNECTION_LISTEN:
+        return {CONF_CONNECTION: CONNECTION_LISTEN, CONF_PORT: port}
+    return {CONF_HOST: host, CONF_PORT: port}
+
+
 def _bridge_ip(value: Any) -> str | None:
     """The bridge's IP address as typed, or None if it isn't one."""
     try:
@@ -150,6 +162,8 @@ class EasyTouchConfigFlow(ConfigFlow, domain=DOMAIN):
         unique = f"listen:{port}" if connection == CONNECTION_LISTEN else f"{host}:{port}"
         await self.async_set_unique_id(unique)
         self._abort_if_unique_id_configured()
+        # An entry reconfigured to this address keeps its original unique id.
+        self._async_abort_entries_match(_address_match(connection, host, port))
         try:
             if connection == CONNECTION_LISTEN:
                 # The bridge may not be pointed here yet; just make sure the port
@@ -207,8 +221,17 @@ class EasyTouchConfigFlow(ConfigFlow, domain=DOMAIN):
             host = LISTEN_HOST if listen else user_input[CONF_HOST].strip()
             port = int(user_input[CONF_PORT])
             bridge = _bridge_ip(user_input.get(CONF_BRIDGE_HOST, "")) if listen else None
+            connection = CONNECTION_LISTEN if listen else CONNECTION_CONNECT
+            wanted = _address_match(connection, host, port)
+            taken = any(
+                other.entry_id != entry.entry_id
+                and all(other.data.get(k) == v for k, v in wanted.items())
+                for other in self._async_current_entries(include_ignore=False)
+            )
             if listen and bridge is None:
                 errors[CONF_BRIDGE_HOST] = "bad_bridge_host"
+            elif taken:
+                errors["base"] = "already_configured"
             else:
                 # Free the port/bridge slot so the probe can get in.
                 await entry.runtime_data.client.stop()
@@ -216,11 +239,9 @@ class EasyTouchConfigFlow(ConfigFlow, domain=DOMAIN):
                     updates: dict[str, Any] = {CONF_HOST: host, CONF_PORT: port}
                     if listen:
                         updates[CONF_BRIDGE_HOST] = bridge
-                    return self.async_update_reload_and_abort(
-                        entry,
-                        unique_id=f"listen:{port}" if listen else f"{host}:{port}",
-                        data_updates=updates,
-                    )
+                    # The unique id is left as it is: every entity and the device
+                    # are keyed on it, so changing it would orphan them all.
+                    return self.async_update_reload_and_abort(entry, data_updates=updates)
                 entry.runtime_data.client.start()
                 errors["base"] = "no_status"
         current = user_input or dict(entry.data)

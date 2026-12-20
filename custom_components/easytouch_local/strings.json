@@ -47,7 +47,8 @@
       "no_status": "No status broadcast from the EasyTouch arrived. Check the bridge address or where the bridge points, the port, and the RS-485 wiring.",
       "port_in_use": "Something on this Home Assistant is already using that port.",
       "unknown": "Unexpected error",
-      "bad_bridge_host": "Enter the bridge's IP address, for example 192.168.1.50."
+      "bad_bridge_host": "Enter the bridge's IP address, for example 192.168.1.50.",
+      "already_configured": "Another EasyTouch entry already uses this address."
     },
     "abort": {
       "already_configured": "This bridge is already set up",

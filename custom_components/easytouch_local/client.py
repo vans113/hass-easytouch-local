@@ -40,6 +40,7 @@ from .protocol import (
     ChlorPacket,
     ChlorState,
     CircuitInfo,
+    ClockConfig,
     FrameParser,
     Packet,
     ScheduleSlot,
@@ -54,6 +55,7 @@ from .protocol import (
     decode_chlor_frame,
     decode_chlor_status,
     decode_circuit_config,
+    decode_clock_config,
     decode_custom_name,
     decode_schedule,
     decode_status,
@@ -162,6 +164,7 @@ class EasyTouchClient:
         self.read_only = read_only
         self.sub_byte = OUT_SUB_BYTE  # replaced by the controller's own on first status
         self.timing = timing or Timing()
+        self.clock_config: ClockConfig | None = None  # panel's DST/adjust, as last read
         self.stats = LinkStats()
 
         self.status: Status | None = None
@@ -759,14 +762,39 @@ class EasyTouchClient:
             what = "clear" if wanted is None else wanted.describe()
             raise CommandNotConfirmedError(f"schedule slot {slot} wouldn't take '{what}'")
 
-    async def set_clock(self, now: datetime, auto_dst: bool = True) -> None:
-        """Set the controller's clock and wait for the broadcasts to show it."""
+    async def read_clock_config(self) -> ClockConfig:
+        """Ask the panel for its date/time settings (clock adjust, auto-DST)."""
         async with self._cmd_lock:
+            return await self._read_clock_config()
+
+    async def _read_clock_config(self) -> ClockConfig:
+        pkt = await self._request(
+            Action.GET_DATETIME,
+            b"\x00",
+            lambda p: (
+                p.action == Action.DATETIME
+                and p.source == CONTROLLER_ADDR
+                and decode_clock_config(p.payload) is not None
+            ),
+        )
+        config = decode_clock_config(pkt.payload)
+        assert config is not None  # the matcher checked
+        self.clock_config = config
+        return config
+
+    async def set_clock(self, now: datetime) -> None:
+        """Set the controller's clock and wait for the broadcasts to show it.
+
+        The panel's own DST and clock-adjust settings are read first and written
+        back as reported; if they can't be read, the clock is left alone.
+        """
+        async with self._cmd_lock:
+            config = await self._read_clock_config()
             for attempt in range(1, self.timing.attempts + 1):
                 if attempt > 1:
                     self.stats.commands_retried += 1
                 ack = self._expect(self._ack_for(Action.SET_CLOCK))
-                await self._send_or_drop(ack, Action.SET_CLOCK, cmd_set_clock(now, auto_dst))
+                await self._send_or_drop(ack, Action.SET_CLOCK, cmd_set_clock(now, config))
                 await self._await(ack, self.timing.ack_timeout)
                 target = now.hour * 60 + now.minute
 
@@ -786,6 +814,7 @@ class EasyTouchClient:
             "connected": self.connected,
             "available": self.available,
             "read_only": self.read_only,
+            "clock_auto_dst": None if self.clock_config is None else self.clock_config.auto_dst,
             "header_byte": self.sub_byte,
             "mode": "listen" if self.listen else "connect",
             "peer": self.peer,
